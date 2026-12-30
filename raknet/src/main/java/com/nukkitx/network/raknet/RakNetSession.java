@@ -849,7 +849,8 @@ public abstract class RakNetSession implements SessionConnection<ByteBuf> {
     private void onIncomingAck(RakNetDatagram datagram, long curTime) {
         try {
             this.unackedBytes -= datagram.getSize();
-            this.slidingWindow.onAck(curTime - datagram.sendTime, datagram.sequenceIndex, this.bandwidthExceededStatistic);
+            long rtt = Math.max(0, curTime - datagram.sendTime);
+            this.slidingWindow.onAck(rtt, datagram.sequenceIndex, this.bandwidthExceededStatistic);
         } finally {
             datagram.release();
         }
@@ -915,7 +916,7 @@ public abstract class RakNetSession implements SessionConnection<ByteBuf> {
             while (processedDatagrams < resend.size()) {
                 RakNetDatagram datagram = resend.get(processedDatagrams++);
                 datagram.isContinuousSend = isContinuousSend;
-                this.sendDatagram(datagram, curTime);
+                this.sendDatagram(datagram, curTime, true);
             }
         } finally {
             while (processedDatagrams < resend.size()) {
@@ -1266,6 +1267,10 @@ public abstract class RakNetSession implements SessionConnection<ByteBuf> {
     }
 
     private void sendDatagram(RakNetDatagram datagram, long time) {
+        this.sendDatagram(datagram, time, false);
+    }
+
+    private void sendDatagram(RakNetDatagram datagram, long time, boolean timedOut) {
         try {
             if (this.isClosingOrClosed()) {
                 return;
@@ -1287,10 +1292,18 @@ public abstract class RakNetSession implements SessionConnection<ByteBuf> {
             this.datagramWriteCount++;
 
             if (reliable) {
-                datagram.nextSend = time + this.slidingWindow.getRtoForRetransmission();
+                long rto = this.slidingWindow.getRtoForRetransmission();
                 if (oldIndex != -1) {
+                    // Each retry gets a new sequence number. Back off on timeout so its ACK can arrive before the next retry.
+                    long previousRto = datagram.nextSend - datagram.sendTime;
+                    if (timedOut) {
+                        previousRto = Math.min(previousRto * 2, CC_MAXIMUM_THRESHOLD);
+                    }
+                    rto = Math.max(rto, previousRto);
                     this.sentDatagrams.remove(oldIndex, datagram);
                 }
+                datagram.sendTime = time;
+                datagram.nextSend = time + rto;
                 RakNetDatagram retainedDatagram = datagram.retain();
                 if (this.sentDatagrams.putIfAbsent(datagram.sequenceIndex, retainedDatagram) != null) {
                     retainedDatagram.release();

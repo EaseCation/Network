@@ -20,11 +20,15 @@ public class RakNetDatagram extends AbstractReferenceCounted {
     private static final InternalLogger log = InternalLoggerFactory.getInstance(RakNetDatagram.class);
 
     final List<EncapsulatedPacket> packets = new ArrayList<>();
-    final long sendTime;
+    long sendTime;
     long nextSend;
     boolean isValid = true;
     boolean isContinuousSend;
     int sequenceIndex = -1;
+
+    public RakNetDatagram(long sendTime) {
+        this.sendTime = sendTime;
+    }
 
     @Override
     public RakNetDatagram retain() {
